@@ -1,0 +1,72 @@
+security_policy:
+  resource_group: "financial_data"
+  target_table: "transactions_ledger"
+
+  # Authentication Requirement (AuthN)
+  authentication:
+    required: true
+    methods:
+      - type: "oauth2"
+        provider: "internal_idp"
+      - type: "service_account_token"
+        rotation: "24h"
+
+  # Authorization Rules (AuthZ)
+  access_control_list:
+    # 1. The Application writing the data
+    - role: "payment_processing_service"
+      permissions:
+        - "INSERT"
+        - "UPDATE" # Only for status changes (e.g., PENDING -> CLEARED)
+      constraints:
+        - "cannot_delete_rows"
+        - "cannot_modify_historical_records"
+
+    # 2. Auditors/Analysts
+    - role: "financial_auditor"
+      permissions:
+        - "SELECT"
+      column_masking:
+        - column: "credit_card_number"
+          mask_type: "partial_redaction" # Shows only last 4 digits
+
+    # 3. Admin (Break-glass scenarios)
+    - role: "db_admin"
+      permissions: ["ALL"]
+      require_mfa: true
+      audit_logging: "strict"
+
+openapi: 3.0.0
+info:
+  title: Transaction Service API
+  version: 1.0.0
+
+# Define how users Authenticate
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "Requires a valid JWT token with scope 'write:transactions'"
+
+paths:
+  /transactions:
+    post:
+      summary: "Create a new transaction entry"
+      description: "Writes directly to the transaction table."
+      security:
+        - BearerAuth: [] # Applies the authentication defined above
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Transaction'
+      responses:
+        '201':
+          description: "Transaction Created"
+        '401':
+          description: "Unauthorized - Invalid Token"
+        '403':
+          description: "Forbidden - User lacks 'write' scope"
